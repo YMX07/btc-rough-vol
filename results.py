@@ -61,8 +61,11 @@ def main(start: str, end: str):
     for w in windows_to_test:
         rv = realized_volatility(rets, window=w)
         lv = log_vol_series(rv)
-        h_rs, d_rs = hurst_rs(lv)
-        h_dfa, d_dfa = hurst_dfa(lv)
+        # cap max_window so the fit stays on minutes-to-~1-day scales
+        # (GJR measure local roughness, not macro vol-regime trend)
+        max_w = min(len(lv) // 4, 100)
+        h_rs, d_rs = hurst_rs(lv, min_window=4, max_window=max_w)
+        h_dfa, d_dfa = hurst_dfa(lv, min_window=4, max_window=max_w)
         rows.append({"rv_window": w, "n_obs": len(lv),
                       "H_rs": round(h_rs, 3), "r2_rs": round(d_rs.get("r2", np.nan), 3),
                       "H_dfa": round(h_dfa, 3), "r2_dfa": round(d_dfa.get("r2", np.nan), 3)})
