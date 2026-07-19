@@ -38,10 +38,15 @@ def fetch_klines_range(symbol: str, interval: str, start: str, end: str) -> pd.D
     end_ms = int(pd.Timestamp(end).timestamp() * 1000)
     frames = []
     cursor = start_ms
+    n_requests = 0
     while cursor < end_ms:
         chunk = fetch_klines(symbol, interval, limit=1000, start_ms=cursor)
         if chunk.empty:
             break
         frames.append(chunk)
         cursor = int(chunk.index[-1].timestamp() * 1000) + 1
+        n_requests += 1
+        if n_requests % 10 == 0:
+            print(f"  ...fetched {n_requests} batches, up to {chunk.index[-1]}", flush=True)
+    print(f"  done: {n_requests} batches, {sum(len(f) for f in frames)} rows", flush=True)
     return pd.concat(frames).sort_index() if frames else pd.DataFrame()
