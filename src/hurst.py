@@ -105,7 +105,84 @@ def hurst_dfa(series: np.ndarray, min_window: int = 10, max_window: int | None =
     return slope, {"windows": valid_windows, "fluct": fluct, "r2": r2}
 
 
-def rough_vol_diagnosis(h_estimate: float) -> str:
+def hurst_structure_function(series: np.ndarray, lags: np.ndarray | None = None,
+                              q: float = 1.0, min_lag: int = 1,
+                              max_lag: int | None = None,
+                              n_lags: int = 20) -> tuple[float, dict]:
+    """
+    GJR (2018)-style estimator: regress log E[|X_{t+lag} - X_t|^q] against
+    log(lag). Slope / q = H. This is the estimator actually used in
+    'Volatility is Rough' — R/S and DFA are standard proxies, this is
+    the direct replication.
+    """
+    series = np.asarray(series, dtype=float)
+    n = len(series)
+    max_lag = max_lag or max(min_lag + 1, n // 10)
+
+    if lags is None:
+        lags = np.unique(np.logspace(np.log10(min_lag), np.log10(max_lag), n_lags).astype(int))
+        lags = lags[lags >= min_lag]
+
+    valid_lags, moments = [], []
+    for lag in lags:
+        if lag >= n:
+            continue
+        diffs = series[lag:] - series[:-lag]
+        m = np.mean(np.abs(diffs) ** q)
+        if m > 0:
+            valid_lags.append(lag)
+            moments.append(m)
+
+    valid_lags = np.array(valid_lags)
+    moments = np.array(moments)
+    if len(valid_lags) < 2:
+        return np.nan, {"lags": valid_lags, "moments": moments}
+
+    log_lag = np.log(valid_lags)
+    log_m = np.log(moments)
+    slope, intercept = np.polyfit(log_lag, log_m, 1)
+    resid = log_m - (slope * log_lag + intercept)
+    r2 = 1 - np.sum(resid ** 2) / np.sum((log_m - log_m.mean()) ** 2)
+    h = slope / q
+
+    return h, {"lags": valid_lags, "moments": moments, "r2": r2, "q": q}
+
+
+def hurst_structure_function_bootstrap(series: np.ndarray, n_boot: int = 500,
+                                        block_size: int = 50,
+                                        **sf_kwargs) -> tuple[float, tuple[float, float], np.ndarray]:
+    """
+    Block-bootstrap CI for the structure-function H estimate.
+
+    `series` should be the level series (e.g. log-vol itself), same as
+    hurst_structure_function expects. Internally this resamples blocks of
+    the series' INCREMENTS (stationary) rather than the level series
+    itself — block-bootstrapping a non-stationary level series creates
+    artificial jumps at block boundaries and biases H upward.
+    Returns (point_estimate, (ci_low, ci_high), all_bootstrap_H).
+    """
+    series = np.asarray(series, dtype=float)
+    increments = np.diff(series)
+    n = len(increments)
+    n_blocks = n // block_size
+    if n_blocks < 2:
+        raise ValueError("series too short for given block_size")
+
+    h_point, _ = hurst_structure_function(series, **sf_kwargs)
+
+    boot_hs = []
+    rng = np.random.default_rng(42)
+    for _ in range(n_boot):
+        block_starts = rng.integers(0, n - block_size, size=n_blocks)
+        resampled_increments = np.concatenate([increments[s:s + block_size] for s in block_starts])
+        resampled_level = np.concatenate([[series[0]], series[0] + np.cumsum(resampled_increments)])
+        h_b, _ = hurst_structure_function(resampled_level, **sf_kwargs)
+        if not np.isnan(h_b):
+            boot_hs.append(h_b)
+
+    boot_hs = np.array(boot_hs)
+    ci_low, ci_high = np.percentile(boot_hs, [2.5, 97.5])
+    return h_point, (ci_low, ci_high), boot_hs
     """Quick interpretation string for a README / LinkedIn screenshot."""
     if np.isnan(h_estimate):
         return "insufficient data"
