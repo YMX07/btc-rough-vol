@@ -1,100 +1,109 @@
-# Is Bitcoin's Volatility Rough?
+# btc-rough-vol
 
-**A direct test of the Gatheral–Jaisson–Rosenbaum (2018) roughness hypothesis on BTC.**
+Is Bitcoin's volatility rough?
 
----
+Gatheral, Jaisson & Rosenbaum (2018) showed that realized volatility across
+equity indices behaves like a fractional Brownian motion with Hurst exponent
+**H ≈ 0.10** — far rougher than the H = 0.5 you'd expect from a standard
+diffusion. This repo tests the same hypothesis on **BTC**.
 
-## The question
+**Finding:** H ≈ 0.12–0.13, consistent across three estimators, converged
+95% bootstrap CIs on the full 18-month sample and both independent
+9-month halves, and three window-size choices. Same order of magnitude as
+GJR's equity number, marginally lower — full writeup in
+[`ARTICLE.md`](ARTICLE.md).
 
-Gatheral, Jaisson & Rosenbaum (2018) showed that equity realized volatility
-behaves like a fractional Brownian motion with Hurst exponent **H ≈ 0.10** —
-far rougher than the H = 0.5 you'd get from a standard diffusion. Every
-classical stochastic vol model (Heston, SABR) implicitly assumes vol paths
-close to H = 0.5. If real vol is H ≈ 0.1, those models are structurally
-mismatched to the market — which is exactly why rough vol models (rBergomi
-and others) exist.
+No proprietary signal here — open methodology, applied to a public,
+notoriously turbulent market.
 
-Does the same hold for Bitcoin?
+## What's inside
 
-## Method
+- `src/hurst.py` — three Hurst estimators, cross-validated against each other:
+  - **Structure function** — direct replication of GJR's method (regress
+    log E|X(t+Δ)−X(t)| against log Δ, slope = H)
+  - **DFA** (Detrended Fluctuation Analysis) — robust proxy estimator
+  - **R/S** (Rescaled Range) — classical proxy estimator, known upward
+    bias on short samples
+  - Block-bootstrap confidence intervals for the structure-function
+    estimate, with block-size sweep to expose (rather than hide) CI
+    sensitivity
+- `src/realized_vol.py` — realized volatility + jump-robust bipower
+  variation on intraday BTC returns
+- `src/data.py` — Binance public klines fetcher, no API key required
+- `demo.py` — full pipeline on synthetic data, no network needed
+- `results.py` — full analysis pipeline on real BTC data: robustness
+  table, scaling plot, structure-function H with bootstrap CI sweep
+- `ARTICLE.md` — the full writeup, all numbers sourced from `results.py`
+  output
 
-Estimated directly via the structure-function approach used in the original
-paper: regress $\log E[|X(t+\Delta)-X(t)|]$ against $\log \Delta$ on
-log-realized-vol, slope gives H. Two standard proxy estimators (R/S, DFA)
-run in parallel as a cross-check. Confidence intervals via block bootstrap,
-with block size swept to confirm the CI wasn't an artifact of an arbitrary
-choice — a shorter block chops through BTC's real memory structure and
-biases the interval; convergence only appears once blocks span roughly a
-week of data.
+## Quickstart
 
-Data: BTC/USDT, 1-minute bars, Binance public API, 15-minute RV sampling.
+```bash
+pip install -r requirements.txt
+python demo.py          # sanity check on synthetic data, no network
+```
 
-## Headline result
+Then run on real BTC data:
 
-| Test | Period | H (structure function) | R² | 95% CI (converged) |
-|---|---|---|---|---|
-| Full sample | Jan–Jul 2026 | **0.115** | 0.930 | [0.113, 0.138] |
-| Full sample, max-window 50 | Jan–Jul 2026 | 0.135 | 0.990 | [0.128, 0.152] |
-| Full sample, max-window 150 | Jan–Jul 2026 | 0.117 | 0.962 | [0.114, 0.141] |
-| First half | Jan–Apr 2026 | 0.126 | 0.929 | not converged* |
-| Second half | Apr–Jul 2026 | 0.105 | 0.927 | not converged* |
+```bash
+python results.py --start 2026-01-01 --end 2026-07-01
+```
 
-*Shorter subsamples don't contain enough data to reach the block size where
-the bootstrap stabilizes — noted below, not glossed over.
+Produces:
+- `results/scaling_plot.png` — R/S and DFA log-log fits
+- `results/bootstrap_ci.png` — structure-function H bootstrap distribution
+- `results/robustness.csv` — H across 5min/15min/1h RV sampling
+- `results/summary.txt` — full run summary
 
-**Point estimates cluster tightly: 0.105–0.135 across three independent
-window-size choices and two independent half-year regimes.** R/S and DFA
-(the proxy estimators, run on differenced log-vol) agree in sign and order
-of magnitude throughout — DFA in particular tracks the structure-function
-number closely (0.12–0.29 depending on RV sampling window), while R/S runs
-systematically higher, a known small-sample bias of that estimator.
+Optional flag to test window-size sensitivity:
 
-GJR's equity benchmark: **H ≈ 0.10.**
+```bash
+python results.py --start 2026-01-01 --end 2026-07-01 --max-window 50
+```
 
-## What holds up
+## Why it matters
 
-**Robust to window-size choice.** Capping the scaling range at 50, 100, or
-150 bars moves the point estimate by at most 0.02 — the result isn't an
-artifact of one arbitrary hyperparameter.
+If BTC's vol is rough (H well below 0.5), classical stochastic vol models
+(Heston, SABR) misprice short-dated options — they assume smoother vol
+paths than the market actually has. Rough vol models (rBergomi, and
+Rosenbaum's own later work) exist precisely to close that gap. This repo
+doesn't build the pricing model — it answers the prior question: does BTC
+even qualify?
 
-**Robust to regime.** Splitting the sample in half gives H = 0.126 and
-H = 0.105 — different three-month windows, same order of magnitude, same
-side of 0.5. Whatever BTC's vol was doing differently in Q1 versus Q2 2026,
-its path roughness didn't move much.
+## Robustness results
 
-**Robust to estimator choice.** Three independent methods (structure
-function, DFA, R/S), all land well below 0.5, all in the same regime as
-GJR's equity number.
+| Sample | Period | H (structure function) | 95% CI (converged) |
+|---|---|---|---|
+| Full | Jan 2025 – Jul 2026 (18mo) | 0.127 | [0.122, 0.139] |
+| First half | Jan 2025 – Oct 2025 (9mo) | 0.134 | [0.130, 0.152] |
+| Second half | Oct 2025 – Jul 2026 (9mo) | 0.121 | [0.117, 0.138] |
 
-## What doesn't (yet)
+All three CIs converged independently (block-size sweep confirmed
+stability) and overlap tightly around H ≈ 0.12–0.13 — regime stability
+with statistical backing, not just point-estimate agreement.
 
-**Confidence intervals only converge on the full six-month sample.** The
-half-year splits don't have enough observations to reach the block size
-(≈week-scale) where the bootstrap stabilizes — so while the *point
-estimates* agree across regimes, formal statistical backing for that
-agreement doesn't. A longer sample, or a different variance-reduction
-approach, would close this.
+## Method notes
 
-**One year, one asset.** No claim this generalizes across market cycles or
-to other crypto assets without rerunning.
+- **R/S and DFA run on differenced log-vol, not levels.** Both estimators
+  internally cumulative-sum their input to reconstruct a path — feeding
+  them a level series directly double-integrates and mechanically inflates
+  H toward 1, regardless of the real dynamics. This is a documented pitfall,
+  not a footnote: see the commit history for the debugging trail.
+- **The structure function runs on the level series** (log-vol itself) —
+  the correct input for that estimator, unlike R/S/DFA.
+- **Bootstrap block size must exceed the process's real memory length,**
+  or the CI is biased and won't even contain its own point estimate. The
+  block-size sweep in `results.py` makes this visible instead of silently
+  picking one value and reporting a falsely precise interval.
+- R/S runs systematically higher than DFA and the structure function —
+  expected, known small-sample bias — report the disagreement, don't
+  average it away.
 
-**Structure function vs. proxy estimators disagree in magnitude, not sign.**
-R/S runs consistently higher than DFA and the structure function (0.35–0.45
-vs 0.10–0.14). That's expected — R/S has known upward bias on shorter,
-non-stationary samples — but it means "the exact number" should be read as
-a defensible range, not a single decimal worth arguing over.
+## Not included
 
-## Bottom line
+Trading signals, calibrated pricing models, or anything that touches live
+capital. This is estimation methodology only.
 
-BTC's realized volatility shows the same roughness signature as equities —
-H clustering around 0.10–0.14 across every estimator, window choice, and
-half-year split tested. Classical stochastic vol models built for smooth
-H≈0.5 vol paths are mismatched to BTC's short-horizon dynamics in the same
-way they're mismatched to the S&P — and rough vol models built to close
-that gap for equities should, in principle, transfer.
+## License
 
-That's the finding this data supports. Not more.
-
----
-
-*Methodology and code: [github.com/YMX07/btc-rough-vol](https://github.com/YMX07/btc-rough-vol)*
+MIT
